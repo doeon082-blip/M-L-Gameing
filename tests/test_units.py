@@ -134,6 +134,33 @@ def test_leaderboard_keeps_best_per_nickname_and_ranks():
     assert [(e["nick"], e["score"]) for e in board] == [("A", 500), ("B", 300), ("C", 200)]
 
 
+def test_reset_one_mode_keeps_others_and_frees_orphan_nicknames():
+    assert ranking.claim_nickname("액션러", "t1") is None
+    assert ranking.claim_nickname("양다리", "t2") is None
+    assert ranking.claim_nickname("기록없음", "t3") is None  # 등록만 하고 기록이 없는 닉네임
+    ranking.record_score(_entry("액션러", "액션 모드", 100))
+    ranking.record_score(_entry("양다리", "액션 모드", 200))
+    ranking.record_score(_entry("양다리", "지옥 모드", 300))
+
+    removed = ranking.reset_ranking("액션 모드")
+    assert removed == (2, 2)  # 액션 기록 2개 삭제, '액션러'·'기록없음' 해제
+    assert ranking.leaderboard("액션 모드") == []
+    assert [e["nick"] for e in ranking.leaderboard("지옥 모드")] == ["양다리"]
+    # 풀린 닉네임은 다른 사람이 쓸 수 있고, 다른 모드에 기록이 남은 닉네임은 계속 막힌다
+    assert ranking.check_nickname("액션러", "someone") is None
+    assert ranking.check_nickname("기록없음", "someone") is None
+    assert ranking.check_nickname("양다리", "someone") is not None
+
+
+def test_reset_all_clears_everything():
+    assert ranking.claim_nickname("전부삭제", "t1") is None
+    ranking.record_score(_entry("전부삭제", "일반 모드", 10))
+    ranking.record_score(_entry("전부삭제", "지옥 모드", 20))
+    assert ranking.reset_ranking() == (2, 1)
+    assert all(ranking.leaderboard(m) == [] for m in MODES)
+    assert ranking.check_nickname("전부삭제", "someone") is None
+
+
 def test_corrupted_ranking_file_is_recovered(isolated_ranking):
     isolated_ranking.write_text("{broken", encoding="utf-8")
     assert ranking.leaderboard("액션 모드") == []

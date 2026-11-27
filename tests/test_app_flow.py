@@ -17,6 +17,7 @@ from quiz_app.config import (
     MODES,
     QUIZ_SIZE,
 )
+from quiz_app.models import ScoreEntry
 
 APP = str(Path(__file__).resolve().parent.parent / "quiz.py")
 
@@ -83,6 +84,24 @@ def test_cover_lobby_and_ranking_pages_render():
     assert at.session_state.phase == "lobby"
     start_button = next(b for b in at.button if b.label == "게임 시작")
     assert start_button.disabled  # 닉네임 없으면 시작 불가
+
+
+def test_ranking_reset_dialog_clears_mode_and_frees_nickname():
+    entry: ScoreEntry = {
+        "nick": "선점자", "mode": "액션 모드", "score": 999, "correct": 20, "total": 20,
+        "max_streak": 20, "cleared": True, "untimed": False, "ts": 1.0,
+    }  # fmt: skip
+    assert ranking.claim_nickname("선점자", "other-session") is None
+    ranking.record_score(entry)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    click(at, "명예의 전당")
+    at.segmented_control(key="ranking_mode").set_value("액션 모드").run()
+    assert any("선점자" in str(df.value) for df in at.dataframe)
+    click(at, "랭킹 초기화")  # 확인 팝업
+    click(at, "초기화하기")  # 기본 범위: 보고 있는 모드
+    assert ranking.leaderboard("액션 모드") == []
+    assert ranking.check_nickname("선점자", "my-session") is None  # 중복 막힘 해제
+    assert any("아직 기록이 없습니다" in i.value for i in at.info)
 
 
 def test_bad_or_duplicate_nickname_blocks_start():
@@ -156,7 +175,10 @@ def test_untimed_toggle_disables_timer_everywhere(mode, no_drops):
     for _ in range(QUIZ_SIZE - 1):
         answer(at, "right")
         next_question(at)
-    click(at, "같은 모드로 다시 도전")
+    click(at, "다시 도전")
+    assert at.toggle(key="untimed_choice").value is True  # 로비에 설정이 그대로 골라져 있다
+    at.text_input(key="nickname_input").input("무제한러").run()
+    click(at, "게임 시작")
     assert at.session_state.untimed and at.session_state.q_time_limit is None
     entry = ranking.leaderboard(mode)[0]
     assert entry["nick"] == "무제한러" and entry["untimed"] is True
@@ -269,6 +291,18 @@ def test_restart_and_navigation(no_drops):
         next_question(at)
     assert at.session_state.phase == "result"
     round_before = at.session_state.round_num
-    click(at, "같은 모드로 다시 도전")
-    assert at.session_state.phase == "play" and at.session_state.round_num == round_before + 1
-    assert at.session_state.current_idx == 0 and at.session_state.records == []
+    click(at, "다시 도전")
+    # 로비로 돌아가 닉네임 칸이 비어 있고, 모드는 직전 판 그대로 골라져 있다
+    assert at.session_state.phase == "lobby"
+    assert at.text_input(key="nickname_input").value == ""
+    assert at.segmented_control(key="mode_choice").value == "일반 모드"
+    assert next(b for b in at.button if b.label == "게임 시작").disabled
+    # 이전 닉네임 바로 채우기 버튼
+    click(at, "이전 닉네임 '테스터' 그대로 쓰기")
+    assert at.text_input(key="nickname_input").value == "테스터"
+    # 새 닉네임으로 바꿔서 시작
+    at.text_input(key="nickname_input").input("새이름").run()
+    click(at, "게임 시작")
+    ss = at.session_state
+    assert ss.phase == "play" and ss.round_num == round_before + 1 and ss.player_nick == "새이름"
+    assert ss.current_idx == 0 and ss.records == []

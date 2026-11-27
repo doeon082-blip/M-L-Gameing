@@ -151,6 +151,34 @@ def go(phase: str) -> None:
     st.session_state.phase = phase
 
 
+def go_lobby() -> None:
+    """로비로 이동한다. 닉네임 칸은 비우고, 모드와 시간 제한 설정은 직전 판 그대로 미리 골라 둔다."""
+    ss = st.session_state
+    ss.nickname_input = ""
+    ss.mode_choice = ss.get("mode", MODE_ACTION)
+    ss.untimed_choice = bool(ss.get("untimed", False))
+    ss.phase = "lobby"
+
+
+RESET_ALL = "전체"
+
+
+def reset_ranking(mode_name: str) -> None:
+    """명예의 전당 '초기화하기' 콜백. 범위는 다이얼로그의 reset_scope 선택값을 따른다."""
+    scope = st.session_state.get("reset_scope")
+    target = None if scope == RESET_ALL else mode_name
+    scores, nicks = ranking.reset_ranking(target)
+    where = "전체 랭킹" if target is None else f"{mode_name} 랭킹"
+    # 다이얼로그(프래그먼트) 안의 콜백에서는 요소를 그리면 안 되므로, 알림은 다음 전체 렌더링에서 띄운다.
+    st.session_state.flash = (f"{where}을 초기화했습니다. 기록 {scores}개 삭제, 닉네임 {nicks}개 해제", "🧹")
+
+
+def use_previous_nick() -> None:
+    """로비의 '이전 닉네임 그대로' 콜백."""
+    ss = st.session_state
+    ss.nickname_input = ss.player_nick
+
+
 def begin_question() -> None:
     """문제별 상태와 타이머 초기화."""
     ss = st.session_state
@@ -211,11 +239,6 @@ def start_from_lobby() -> None:
         return
     ss.player_nick = nick
     start_quiz(ss.get("mode_choice") or MODE_ACTION, untimed=bool(ss.get("untimed_choice")))
-
-
-def restart_same_mode() -> None:
-    ss = st.session_state
-    start_quiz(ss.mode, untimed=ss.untimed)
 
 
 # --- 아이템 ---------------------------------------------------------------------

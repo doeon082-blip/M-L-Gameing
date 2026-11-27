@@ -109,15 +109,19 @@ def rules_dialog() -> None:
     st.markdown(rules_markdown())
 
 
+# 주의: 다이얼로그는 프래그먼트로 동작해서, 안의 버튼을 누르면 다이얼로그만 다시 실행된다.
+# 화면을 전환하는 버튼은 상태 변경을 on_click 콜백에 두고(항상 먼저 실행됨),
+# 클릭된 뒤 st.rerun()으로 앱 전체를 다시 그려야 다이얼로그가 닫히고 다음 화면으로 넘어간다.
 @st.dialog("정말 포기할까요?", icon="🏳️")
 def give_up_dialog() -> None:
     st.write("지금까지 얻은 점수로 랭킹에 기록됩니다. 완주 보너스는 받을 수 없어요.")
     keep, quit_ = st.columns(2)
     if keep.button("계속 도전", icon=":material/sports_esports:", width="stretch"):
         st.rerun()
-    quit_.button(
+    if quit_.button(
         "포기하고 결과 보기", type="primary", icon=":material/flag:", on_click=game.give_up, width="stretch"
-    )
+    ):
+        st.rerun()
 
 
 @st.dialog("GAME OVER", icon="💀", dismissible=False)
@@ -128,13 +132,45 @@ def game_over_dialog() -> None:
     left, right = st.columns(2)
     left.metric("쓰러진 위치", f"Q{ss.current_idx + 1}", border=True)
     right.metric("현재 점수", f"{ss.xp:,}", border=True)
-    st.button(
+    if st.button(
         "결과와 랭킹 보기",
         type="primary",
         icon=":material/emoji_events:",
         on_click=game.finish_quiz,
         width="stretch",
+    ):
+        st.rerun()
+
+
+@st.dialog("랭킹 초기화", icon="🧹")
+def reset_ranking_dialog(mode_name: str) -> None:
+    st.segmented_control(
+        "초기화 범위",
+        [mode_name, game.RESET_ALL],
+        default=mode_name,
+        key="reset_scope",
+        format_func=lambda s: "🌐 전체 (모든 모드)" if s == game.RESET_ALL else f"{MODES[s].icon} {s}만",
     )
+    if st.session_state.get("reset_scope") == game.RESET_ALL:
+        st.warning("모든 모드의 기록과 등록된 닉네임이 전부 지워집니다.", icon=":material/warning:")
+    else:
+        st.warning(
+            f"{mode_name}의 기록이 지워집니다. 다른 모드에 기록이 없는 닉네임은 다시 쓸 수 있게 풀립니다.",
+            icon=":material/warning:",
+        )
+    st.caption("지운 기록은 되돌릴 수 없어요.")
+    cancel, confirm = st.columns(2)
+    if cancel.button("취소", width="stretch"):
+        st.rerun()
+    if confirm.button(
+        "초기화하기",
+        type="primary",
+        icon=":material/delete_forever:",
+        on_click=game.reset_ranking,
+        args=(mode_name,),
+        width="stretch",
+    ):
+        st.rerun()
 
 
 def render_leaderboard(mode_name: str, highlight: str = "") -> None:
@@ -198,8 +234,7 @@ def render_cover() -> None:
             "눌러서 시작하기",
             type="primary",
             icon=":material/play_circle:",
-            on_click=game.go,
-            args=("lobby",),
+            on_click=game.go_lobby,
             width="stretch",
             key="cover_start",
         )
@@ -237,7 +272,6 @@ def render_lobby() -> None:
         st.subheader("1. 닉네임")
         nick = st.text_input(
             "닉네임",
-            value=ss.player_nick,
             key="nickname_input",
             max_chars=ranking.NICK_MAX,
             placeholder=ranking.NICK_PLACEHOLDER,
@@ -254,6 +288,12 @@ def render_lobby() -> None:
         nick_error = ranking.check_nickname(nick, ss.player_token) if nick else "닉네임을 입력해 주세요."
         if not nick:
             st.caption(f"✏️ {ranking.NICK_RULE} · {ranking.NICK_PLACEHOLDER}")
+            if ss.player_nick:
+                st.button(
+                    f"이전 닉네임 '{ss.player_nick}' 그대로 쓰기",
+                    icon=":material/history:",
+                    on_click=game.use_previous_nick,
+                )
         elif nick_error:
             st.error(nick_error, icon=":material/block:")
         else:
@@ -261,10 +301,9 @@ def render_lobby() -> None:
 
     with st.container(border=True):
         st.subheader("2. 모드 선택")
-        st.segmented_control(
+        st.segmented_control(  # 초깃값은 game.go_lobby가 세션 상태로 정해 둔다
             "모드 선택",
             list(MODES),
-            default=MODE_ACTION,
             key="mode_choice",
             label_visibility="collapsed",
         )
@@ -614,16 +653,21 @@ def render_result() -> None:
 
     with st.container(horizontal=True):
         st.button(
-            "같은 모드로 다시 도전", type="primary", icon=":material/replay:", on_click=game.restart_same_mode
+            "다시 도전",
+            type="primary",
+            icon=":material/replay:",
+            on_click=game.go_lobby,
+            help="닉네임을 처음부터 다시 입력합니다. 모드와 시간 제한 설정은 그대로 골라져 있어요.",
         )
-        st.button("모드·닉네임 바꾸기", icon=":material/tune:", on_click=game.go, args=("lobby",))
         st.button("표지로", icon=":material/home:", on_click=game.go, args=("cover",))
 
 
 # --- 명예의 전당 ----------------------------------------------------------------
 def render_ranking_page() -> None:
     ss = st.session_state
-    st.title("🏆 명예의 전당")
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.title("🏆 명예의 전당")
+        reset_clicked = st.button("랭킹 초기화", icon=":material/restart_alt:", key="open_reset")
     st.caption("모드별로 닉네임마다 최고 기록 하나가 올라갑니다.")
     choice = st.segmented_control(
         "랭킹 모드",
@@ -633,11 +677,11 @@ def render_ranking_page() -> None:
         label_visibility="collapsed",
     )
     mode_name = choice or MODE_ACTION
+    if reset_clicked:
+        reset_ranking_dialog(mode_name)
     render_leaderboard(mode_name, highlight=ss.player_nick)
     with st.container(horizontal=True):
-        st.button(
-            "게임하러 가기", type="primary", icon=":material/play_arrow:", on_click=game.go, args=("lobby",)
-        )
+        st.button("게임하러 가기", type="primary", icon=":material/play_arrow:", on_click=game.go_lobby)
         st.button("표지로", icon=":material/home:", on_click=game.go, args=("cover",))
 
 
@@ -653,6 +697,9 @@ PAGES = {
 def main() -> None:
     game.init_session_state()
     ss = st.session_state
+    flash = ss.pop("flash", None)  # 콜백이 남겨 둔 알림
+    if flash:
+        st.toast(flash[0], icon=flash[1])
     phase = ss.phase
     if phase in ("play", "result") and "quiz_questions" not in ss:
         phase = ss.phase = "lobby"  # 세션이 초기화된 경우 안전하게 로비로

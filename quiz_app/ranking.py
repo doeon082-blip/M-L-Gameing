@@ -211,6 +211,29 @@ def record_score(entry: ScoreEntry) -> int:
     return next((i for i, row in enumerate(board, start=1) if nick_key(row["nick"]) == key), len(board))
 
 
+def reset_ranking(mode: str | None = None) -> tuple[int, int]:
+    """랭킹을 초기화한다. (지운 기록 수, 해제한 닉네임 수)를 돌려준다.
+
+    - mode=None: 모든 모드의 기록과 등록된 닉네임을 전부 지운다.
+    - mode 지정: 그 모드의 기록만 지우고, 남은 기록이 하나도 없는 닉네임은 등록을 해제한다.
+      (다른 모드에 기록이 남은 닉네임은 계속 그 주인만 쓸 수 있다)
+    """
+    with _LOCK:
+        data = _read()
+        before = len(data["scores"])
+        if mode is None:
+            data["scores"] = []
+        else:
+            data["scores"] = [s for s in data["scores"] if s["mode"] != mode]
+        still_ranked = {nick_key(s["nick"]) for s in data["scores"]}
+        players_before = len(data["players"])
+        data["players"] = {k: v for k, v in data["players"].items() if k in still_ranked}
+        removed = (before - len(data["scores"]), players_before - len(data["players"]))
+        _write(data)
+    load_ranking.clear()
+    return removed
+
+
 def leaderboard(mode: str, limit: int | None = 10) -> list[ScoreEntry]:
     """모드별 랭킹. 닉네임마다 최고 기록 하나만 남긴다."""
     best: dict[str, ScoreEntry] = {}
