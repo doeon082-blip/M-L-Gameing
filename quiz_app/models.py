@@ -40,4 +40,5 @@ class ScoreEntry(TypedDict):
     total: int
     max_streak: int
     cleared: bool
+    untimed: bool  # '시간 제한 없음'으로 플레이했는지 (이전 기록에는 없을 수 있음)
     ts: float

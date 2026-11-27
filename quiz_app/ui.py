@@ -76,6 +76,7 @@ def rules_markdown() -> str:
 {mode_lines}
 
 모드마다 **전용 문제 {POOL_SIZE}개** 중 **{QUIZ_SIZE}개가 랜덤**으로 나오고, 보기 순서도 매번 섞입니다.
+로비에서 **시간 제한 없음**을 켜면 어떤 모드든 타이머가 꺼집니다. (속도 보너스·번개 문제 없음)
 같은 난이도 안에서는 쉬운 단계부터 어려운 단계 순으로 출제됩니다.
 
 #### 점수 (상한 없음)
@@ -167,6 +168,7 @@ def render_leaderboard(mode_name: str, highlight: str = "") -> None:
             "정답": f"{e['correct']}/{e['total']}",
             "최대 콤보": e["max_streak"],
             "결과": "🏁 완주" if e["cleared"] else "💀 탈락",
+            "시간 제한": "♾️ 없음" if e.get("untimed", False) else "⏱️ 있음",
             "기록 시각": datetime.fromtimestamp(e["ts"]).strftime("%m-%d %H:%M"),
         }
         for i, e in enumerate(board, start=1)
@@ -268,11 +270,17 @@ def render_lobby() -> None:
         )
         picked = MODES[ss.get("mode_choice") or MODE_ACTION]
         st.markdown(f"**{picked.icon} {picked.name}** — {picked.tagline}")
+        untimed = st.toggle(
+            "시간 제한 없음",
+            key="untimed_choice",
+            help="켜면 모드와 상관없이 타이머가 꺼집니다. 대신 속도·아슬아슬 보너스와 번개 문제가 없어요.",
+        )
+        limit = None if untimed else picked.time_limit
         cols = st.columns(4)
         cols[0].metric("난이도", picked.short, border=True, height="stretch")
         cols[1].metric(
             "제한 시간",
-            f"{picked.time_limit}초" if picked.time_limit else "없음",
+            f"{limit}초" if limit else "♾️ 없음",
             border=True,
             height="stretch",
         )
@@ -280,7 +288,7 @@ def render_lobby() -> None:
         cols[3].metric("완주 보너스", f"+{picked.clear_bonus:,}", border=True, height="stretch")
         st.caption(
             f"{picked.difficulty} · 오답 -{picked.wrong_penalty}점"
-            + (f" · 시간 초과 -{picked.timeout_penalty}점" if picked.time_limit else "")
+            + (f" · 시간 초과 -{picked.timeout_penalty}점" if limit else " · 타이머 꺼짐")
             + f" · 최고 난도 정답마다 +{picked.hard_bonus:,}점"
         )
         render_glossary(picked.name)
@@ -306,7 +314,11 @@ def render_sidebar() -> None:
     mode = game.cfg()
     with st.sidebar:
         st.markdown(f"### 👤 {md_safe(ss.player_nick)}")
-        st.caption(f"{mode.icon} {mode.name} · 난이도 {mode.short}")
+        limit = game.mode_time_limit()
+        st.caption(
+            f"{mode.icon} {mode.name} · 난이도 {mode.short} · "
+            + (f"⏱️ 문제당 {limit}초" if limit else "♾️ 시간 제한 없음")
+        )
         st.progress(ss.lives / mode.lives, text=f"❤️ 라이프 {ss.lives}/{mode.lives}")
         st.progress(ss.shields / MAX_SHIELDS, text=f"🛡️ 쉴드 {ss.shields}/{MAX_SHIELDS}")
         buffs = []

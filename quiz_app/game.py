@@ -128,6 +128,12 @@ def is_top_stage(stage: int) -> bool:
     return stage == len(cfg().stages) - 1
 
 
+def mode_time_limit() -> int | None:
+    """이번 판의 기본 제한 시간. '시간 제한 없음'을 켜고 시작했으면 None."""
+    ss = st.session_state
+    return None if ss.untimed else cfg().time_limit
+
+
 def remaining_seconds() -> float:
     """현재 문제의 남은 시간(초). 타이머가 있는 문제에서만 호출한다."""
     ss = st.session_state
@@ -151,7 +157,7 @@ def begin_question() -> None:
     ss.submitted = False
     ss.eliminated = []
     ss.notes = []
-    limit = cfg().time_limit
+    limit = mode_time_limit()
     if limit:
         if current_kind() == KIND_LIGHTNING:
             limit = max(LIGHTNING_MIN_SEC, limit // 2)
@@ -161,14 +167,15 @@ def begin_question() -> None:
     ss.question_started_at = time.monotonic()
 
 
-def start_quiz(mode: str) -> None:
-    """새 판 시작."""
+def start_quiz(mode: str, untimed: bool = False) -> None:
+    """새 판 시작. untimed=True면 모드와 상관없이 시간 제한을 끈다. (속도 보너스·번개 문제도 없음)"""
     ss = st.session_state
     ss.mode = mode
+    ss.untimed = untimed
     ss.phase = "play"
     ss.round_num += 1
     ss.quiz_questions, ss.stages = pick_questions(mode)
-    ss.kinds = assign_kinds(bool(MODES[mode].time_limit))
+    ss.kinds = assign_kinds(has_timer=mode_time_limit() is not None)
     ss.current_idx = 0
     ss.records = []
     ss.streak = 0
@@ -203,11 +210,12 @@ def start_from_lobby() -> None:
         st.toast(error, icon="🚫")
         return
     ss.player_nick = nick
-    start_quiz(ss.get("mode_choice") or MODE_ACTION)
+    start_quiz(ss.get("mode_choice") or MODE_ACTION, untimed=bool(ss.get("untimed_choice")))
 
 
 def restart_same_mode() -> None:
-    start_quiz(st.session_state.mode)
+    ss = st.session_state
+    start_quiz(ss.mode, untimed=ss.untimed)
 
 
 # --- 아이템 ---------------------------------------------------------------------
@@ -233,7 +241,7 @@ def drop_item(guaranteed: bool) -> str | None:
     ss = st.session_state
     if not guaranteed and random.random() > DROP_CHANCE:
         return None
-    pool = ["heal", "shield", "star"] + (["hourglass"] if cfg().time_limit else [])
+    pool = ["heal", "shield", "star"] + (["hourglass"] if mode_time_limit() else [])
     item = random.choice(pool)
     ss.items_found += 1
     if item == "heal":
@@ -467,6 +475,7 @@ def finish_quiz() -> None:
             "total": len(ss.quiz_questions),
             "max_streak": ss.max_streak,
             "cleared": cleared,
+            "untimed": ss.untimed,
             "ts": time.time(),
         }
     )

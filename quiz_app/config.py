@@ -33,10 +33,10 @@ MODES: dict[str, ModeConfig] = {
     MODE_NORMAL: ModeConfig(
         name=MODE_NORMAL,
         icon="🙂",
-        tagline="시간 제한 없이 여유롭게. 라이프 5개, 틀려도 살짝만 아픕니다.",
+        tagline="넉넉한 30초 제한. 라이프 5개, 틀려도 살짝만 아픕니다.",
         short="보통",
         difficulty="보통 · 기초 개념과 핵심 알고리즘",
-        time_limit=None,
+        time_limit=30,
         lives=5,
         wrong_penalty=20,
         timeout_penalty=20,

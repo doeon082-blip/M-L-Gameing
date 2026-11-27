@@ -30,12 +30,14 @@ def click(at: AppTest, label: str) -> AppTest:
     raise AssertionError(f"'{label}' 버튼이 없습니다: {[b.label for b in at.button]}")
 
 
-def start(mode: str, nick: str = "테스터") -> AppTest:
+def start(mode: str, nick: str = "테스터", untimed: bool = False) -> AppTest:
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception, at.exception
     click(at, "눌러서 시작하기")
     at.text_input(key="nickname_input").input(nick).run()
     at.segmented_control(key="mode_choice").set_value(mode).run()
+    if untimed:
+        at.toggle(key="untimed_choice").set_value(True).run()
     click(at, "게임 시작")
     assert at.session_state.phase == "play"
     return at
@@ -112,12 +114,13 @@ def test_perfect_run_clears_and_records_ranking(mode, no_drops):
 
 
 def test_harder_stage_gives_more_points(no_drops):
-    at = start("일반 모드")
+    at = start("일반 모드", untimed=True)  # 속도 보너스를 없애 기본 점수만 비교
     force_kinds(at)
     gains: dict[int, int] = {}
     for _ in range(QUIZ_SIZE):
         ss = at.session_state
         stage = ss.stages[ss.current_idx]
+        ss.double_next = False  # 보스 격파 확정 드랍의 더블 스타 영향을 없앤다
         answer(at, "right")
         rec = at.session_state.records[-1]
         if rec["kind"] == KIND_NORMAL:
@@ -127,6 +130,36 @@ def test_harder_stage_gives_more_points(no_drops):
     hard_bonus = MODES["일반 모드"].hard_bonus
     # 기본 1단계 100점, 고난도 2단계 200점 + 최고 난도 보너스
     assert gains == {0: 100, 1: 200 + hard_bonus}
+
+
+def test_normal_mode_has_default_timer():
+    at = start("일반 모드")
+    assert at.session_state.q_time_limit == MODES["일반 모드"].time_limit == 30
+    assert any("남은 시간" in p.text for p in at.get("progress") if hasattr(p, "text"))
+
+
+@pytest.mark.parametrize("mode", list(MODES))
+def test_untimed_toggle_disables_timer_everywhere(mode, no_drops):
+    at = start(mode, nick="무제한러", untimed=True)
+    ss = at.session_state
+    assert ss.untimed and ss.q_time_limit is None
+    assert "lightning" not in ss.kinds  # 번개 문제는 타이머가 있을 때만
+    force_kinds(at)
+    ss.question_started_at = ss.question_started_at - 1000  # 시간이 아무리 지나도
+    at.run()
+    assert not at.session_state.submitted  # 시간 초과로 채점되지 않는다
+    answer(at, "right")
+    assert not any("속도 보너스" in n or "아슬아슬" in n for n in at.session_state.notes)
+    next_question(at)
+    assert at.session_state.q_time_limit is None
+    # 다시 도전해도 무제한 설정이 유지된다
+    for _ in range(QUIZ_SIZE - 1):
+        answer(at, "right")
+        next_question(at)
+    click(at, "같은 모드로 다시 도전")
+    assert at.session_state.untimed and at.session_state.q_time_limit is None
+    entry = ranking.leaderboard(mode)[0]
+    assert entry["nick"] == "무제한러" and entry["untimed"] is True
 
 
 def test_game_over_dialog_and_result_in_hell(no_drops):

@@ -118,6 +118,7 @@ def _entry(nick: str, mode: str, score: int) -> ScoreEntry:
         "total": 20,
         "max_streak": 3,
         "cleared": True,
+        "untimed": False,
         "ts": time.time(),
     }
 
