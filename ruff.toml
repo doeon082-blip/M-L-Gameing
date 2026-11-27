@@ -1,0 +1,14 @@
+line-length = 110
+target-version = "py310"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "RUF"]
+ignore = [
+    "RUF001",  # 한글 문구 속 전각 문자 허용
+    "RUF002",
+    "RUF003",
+]
+
+[lint.per-file-ignores]
+"quiz.py" = ["E402"]  # set_page_config를 먼저 실행하려고 임포트를 뒤에 둔다
+"quiz_app/questions/*.py" = ["E501"]  # 문항 데이터의 긴 문장 허용

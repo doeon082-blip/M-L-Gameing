@@ -1,0 +1,241 @@
+"""실제 앱 스크립트를 헤드리스로 돌려 화면 흐름과 게임 규칙을 검증한다."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from quiz_app import ranking
+from quiz_app.config import (
+    KIND_BONUS,
+    KIND_BOSS,
+    KIND_NORMAL,
+    KIND_TRAP,
+    MODES,
+    QUIZ_SIZE,
+)
+
+APP = str(Path(__file__).resolve().parent.parent / "quiz.py")
+
+
+def click(at: AppTest, label: str) -> AppTest:
+    for button in at.button:
+        if button.label == label:
+            button.click().run()
+            assert not at.exception, at.exception
+            return at
+    raise AssertionError(f"'{label}' 버튼이 없습니다: {[b.label for b in at.button]}")
+
+
+def start(mode: str, nick: str = "테스터") -> AppTest:
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception, at.exception
+    click(at, "눌러서 시작하기")
+    at.text_input(key="nickname_input").input(nick).run()
+    at.segmented_control(key="mode_choice").set_value(mode).run()
+    click(at, "게임 시작")
+    assert at.session_state.phase == "play"
+    return at
+
+
+def force_kinds(at: AppTest, kinds: dict[int, str] | None = None) -> None:
+    """특수 문제 배치를 고정한다. (보스는 10·20번 고정)"""
+    fixed = [KIND_BOSS if (i + 1) % 10 == 0 else KIND_NORMAL for i in range(QUIZ_SIZE)]
+    for idx, kind in (kinds or {}).items():
+        fixed[idx] = kind
+    at.session_state.kinds = fixed
+
+
+def answer(at: AppTest, how: str) -> None:
+    ss = at.session_state
+    q = ss.quiz_questions[ss.current_idx]
+    if how == "timeout":
+        ss.question_started_at = ss.question_started_at - 1000
+        at.run()  # 타이머 조각이 스스로 시간 초과 채점
+    else:
+        idx = q["answer_idx"] if how == "right" else (q["answer_idx"] + 1) % 4
+        at.radio[0].set_value(q["options"][idx]).run()
+        click(at, "답안 제출")
+    assert not at.exception, at.exception
+    assert at.session_state.submitted
+
+
+def next_question(at: AppTest) -> None:
+    for label in ("다음 문제", "최종 성적표 확인하기", "결과와 랭킹 보기"):
+        if any(b.label == label for b in at.button):
+            click(at, label)
+            return
+    raise AssertionError([b.label for b in at.button])
+
+
+def test_cover_lobby_and_ranking_pages_render():
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    assert any("머신러닝 용어 대탈출" in m.value for m in at.markdown)
+    click(at, "명예의 전당")
+    assert at.session_state.phase == "ranking"
+    click(at, "게임하러 가기")
+    assert at.session_state.phase == "lobby"
+    start_button = next(b for b in at.button if b.label == "게임 시작")
+    assert start_button.disabled  # 닉네임 없으면 시작 불가
+
+
+def test_bad_or_duplicate_nickname_blocks_start():
+    assert ranking.claim_nickname("선점닉네임", "someone-else") is None
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    click(at, "눌러서 시작하기")
+    for nick in ("선점닉네임", "admin", "ㅋㅋㅋ"):
+        at.text_input(key="nickname_input").input(nick).run()
+        assert next(b for b in at.button if b.label == "게임 시작").disabled, nick
+        assert at.error, nick
+
+
+@pytest.mark.parametrize("mode", list(MODES))
+def test_perfect_run_clears_and_records_ranking(mode, no_drops):
+    at = start(mode, nick="퍼펙트")
+    force_kinds(at)
+    for _ in range(QUIZ_SIZE):
+        answer(at, "right")
+        next_question(at)
+    ss = at.session_state
+    assert ss.phase == "result" and ss.cleared and not ss.game_over
+    assert ss.max_streak == QUIZ_SIZE
+    labels = [label for label, _ in ss.final_bonus]
+    assert any("완주" in label for label in labels) and any("퍼펙트" in label for label in labels)
+    assert ss.final_score == ss.xp + sum(p for _, p in ss.final_bonus)
+    assert ss.my_rank == 1
+    board = ranking.leaderboard(mode)
+    assert board[0]["nick"] == "퍼펙트" and board[0]["score"] == ss.final_score
+
+
+def test_harder_stage_gives_more_points(no_drops):
+    at = start("일반 모드")
+    force_kinds(at)
+    gains: dict[int, int] = {}
+    for _ in range(QUIZ_SIZE):
+        ss = at.session_state
+        stage = ss.stages[ss.current_idx]
+        answer(at, "right")
+        rec = at.session_state.records[-1]
+        if rec["kind"] == KIND_NORMAL:
+            gains.setdefault(stage, rec["gain"])
+        at.session_state.streak = 0  # 콤보 보너스 영향을 없앤다
+        next_question(at)
+    hard_bonus = MODES["일반 모드"].hard_bonus
+    # 기본 1단계 100점, 고난도 2단계 200점 + 최고 난도 보너스
+    assert gains == {0: 100, 1: 200 + hard_bonus}
+
+
+def test_game_over_dialog_and_result_in_hell(no_drops):
+    at = start("지옥 모드", nick="지옥탈락")
+    force_kinds(at)
+    answer(at, "wrong")
+    assert at.session_state.lives == 1
+    next_question(at)
+    answer(at, "wrong")
+    ss = at.session_state
+    assert ss.game_over and ss.lives == 0
+    assert [r["gain"] for r in ss.records] == [-150, -150]
+    assert ss.game_over_shown
+    next_question(at)  # "결과와 랭킹 보기"
+    ss = at.session_state
+    assert ss.phase == "result" and not ss.cleared and ss.final_bonus == []
+    assert ranking.leaderboard("지옥 모드")[0]["nick"] == "지옥탈락"
+
+
+def test_timeout_shield_bonus_and_trap(no_drops):
+    at = start("액션 모드")
+    force_kinds(at, {1: KIND_BONUS, 2: KIND_TRAP})
+    # Q1: 라이프가 가득 찬 상태에서 시간 초과 → 라이프 -1
+    answer(at, "timeout")
+    ss = at.session_state
+    assert ss.records[0]["timed_out"] and ss.records[0]["gain"] == -80 and ss.lives == 2
+    next_question(at)
+    # Q2: 보너스 문제 정답 → 라이프 회복
+    answer(at, "right")
+    assert at.session_state.lives == 3
+    next_question(at)
+    # Q3: 함정 문제는 쉴드를 무시한다
+    at.session_state.shields = 2
+    answer(at, "wrong")
+    ss = at.session_state
+    assert ss.shields == 2 and ss.lives == 2 and ss.records[-1]["gain"] == -100
+    next_question(at)
+    # Q4: 일반 문제 오답은 쉴드가 막는다 (감점·라이프 손실·콤보 끊김 없음)
+    ss.streak = 4
+    answer(at, "wrong")
+    ss = at.session_state
+    assert ss.records[-1]["shielded"] and ss.records[-1]["gain"] == 0
+    assert ss.shields == 1 and ss.lives == 2 and ss.streak == 4
+
+
+def test_bonus_heal_turns_into_shield_when_lives_full(no_drops):
+    at = start("일반 모드")
+    force_kinds(at, {0: KIND_BONUS})
+    answer(at, "right")
+    ss = at.session_state
+    assert ss.lives == MODES["일반 모드"].lives and ss.shields == 1
+
+
+def test_boss_wrong_costs_two_lives(no_drops):
+    at = start("일반 모드")
+    force_kinds(at)
+    for _ in range(9):
+        answer(at, "right")
+        next_question(at)
+    at.session_state.shields = 0  # 5연속 정답 확정 드랍으로 생긴 쉴드 제거
+    at.session_state.lives = MODES["일반 모드"].lives
+    answer(at, "wrong")
+    ss = at.session_state
+    assert ss.records[-1]["kind"] == KIND_BOSS
+    assert ss.lives == MODES["일반 모드"].lives - 2 and ss.records[-1]["gain"] == -40
+
+
+def test_fifty_fifty_and_empty_submit():
+    at = start("일반 모드")
+    assert len(at.radio[0].options) == 4
+    click(at, "50:50 찬스")
+    assert len(at.radio[0].options) == 2
+    ss = at.session_state
+    q = ss.quiz_questions[ss.current_idx]
+    assert q["options"][q["answer_idx"]] in at.radio[0].options
+    click(at, "답안 제출")
+    assert not at.session_state.submitted
+
+
+def test_clutch_bonus(no_drops):
+    at = start("액션 모드")
+    force_kinds(at)
+    ss = at.session_state
+    ss.question_started_at = time.monotonic() - 18
+    answer(at, "right")
+    assert any("아슬아슬" in note for note in at.session_state.notes)
+
+
+def test_give_up_records_without_clear_bonus(no_drops):
+    at = start("일반 모드", nick="포기왕")
+    force_kinds(at)
+    answer(at, "right")
+    next_question(at)
+    click(at, "포기하기")  # 사이드바 → 확인 팝업
+    click(at, "포기하고 결과 보기")
+    ss = at.session_state
+    assert ss.phase == "result" and ss.gave_up and not ss.cleared
+    assert ss.final_bonus == [] and ss.final_score == ss.xp
+    assert ranking.leaderboard("일반 모드")[0]["nick"] == "포기왕"
+
+
+def test_restart_and_navigation(no_drops):
+    at = start("일반 모드")
+    force_kinds(at)
+    for _ in range(QUIZ_SIZE):
+        answer(at, "wrong" if _ < 4 else "right")
+        next_question(at)
+    assert at.session_state.phase == "result"
+    round_before = at.session_state.round_num
+    click(at, "같은 모드로 다시 도전")
+    assert at.session_state.phase == "play" and at.session_state.round_num == round_before + 1
+    assert at.session_state.current_idx == 0 and at.session_state.records == []

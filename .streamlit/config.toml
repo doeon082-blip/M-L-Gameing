@@ -1,0 +1,32 @@
+# 머신러닝 용어 대탈출 테마 (라이트/다크 모두 정의해 사용자 설정의 테마 전환을 지원)
+
+[theme]
+font = "Noto Sans KR:https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap"
+headingFont = "Jua:https://fonts.googleapis.com/css2?family=Jua&display=swap"
+baseRadius = "0.85rem"
+buttonRadius = "full"
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#6d4aff"
+linkColor = "#5b3df0"
+backgroundColor = "#fbfaff"
+secondaryBackgroundColor = "#f1eeff"
+textColor = "#1f1b3d"
+borderColor = "#ddd6ff"
+
+[theme.light.sidebar]
+backgroundColor = "#f1eeff"
+secondaryBackgroundColor = "#e6e0ff"
+
+[theme.dark]
+primaryColor = "#9d8bff"
+linkColor = "#b8aaff"
+backgroundColor = "#100e22"
+secondaryBackgroundColor = "#1c1936"
+textColor = "#ece9ff"
+borderColor = "#332e5c"
+
+[theme.dark.sidebar]
+backgroundColor = "#161330"
+secondaryBackgroundColor = "#221e40"

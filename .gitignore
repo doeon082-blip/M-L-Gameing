@@ -1,0 +1,12 @@
+# 가상환경 · 캐시
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# 랭킹 저장 파일 (플레이 기록이므로 저장소에 올리지 않음)
+data/
+
+# Streamlit 비밀 값
+.streamlit/secrets.toml
