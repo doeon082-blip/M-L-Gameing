@@ -11,7 +11,7 @@ import uuid
 
 import streamlit as st
 
-from quiz_app import ranking
+from quiz_app import admin, ranking
 from quiz_app.config import (
     BONUS_COUNT,
     BOSS_EVERY,
@@ -164,13 +164,32 @@ RESET_ALL = "전체"
 
 
 def reset_ranking(mode_name: str) -> None:
-    """명예의 전당 '초기화하기' 콜백. 범위는 다이얼로그의 reset_scope 선택값을 따른다."""
-    scope = st.session_state.get("reset_scope")
-    target = None if scope == RESET_ALL else mode_name
+    """명예의 전당 '초기화하기' 콜백. 관리자 비밀번호를 서버에서 다시 확인한 뒤에만 지운다.
+
+    결과는 ss.reset_result에 남긴다: "ok" | "denied" | "locked" | "unconfigured"
+    범위는 다이얼로그의 reset_scope 선택값을 따른다.
+    """
+    ss = st.session_state
+    typed = ss.get("reset_password") or ""
+    ss.reset_password = ""  # 입력값은 확인 즉시 지운다
+    if not admin.is_configured():
+        ss.reset_result = "unconfigured"
+        return
+    if ss.get("reset_fails", 0) >= admin.MAX_ATTEMPTS:
+        ss.reset_result = "locked"
+        return
+    if not admin.verify(typed):
+        ss.reset_fails = ss.get("reset_fails", 0) + 1
+        ss.reset_result = "locked" if ss.reset_fails >= admin.MAX_ATTEMPTS else "denied"
+        return
+
+    ss.reset_fails = 0
+    target = None if ss.get("reset_scope") == RESET_ALL else mode_name
     scores, nicks = ranking.reset_ranking(target)
     where = "전체 랭킹" if target is None else f"{mode_name} 랭킹"
     # 다이얼로그(프래그먼트) 안의 콜백에서는 요소를 그리면 안 되므로, 알림은 다음 전체 렌더링에서 띄운다.
-    st.session_state.flash = (f"{where}을 초기화했습니다. 기록 {scores}개 삭제, 닉네임 {nicks}개 해제", "🧹")
+    ss.flash = (f"{where}을 초기화했습니다. 기록 {scores}개 삭제, 닉네임 {nicks}개 해제", "🧹")
+    ss.reset_result = "ok"
 
 
 def use_previous_nick() -> None:

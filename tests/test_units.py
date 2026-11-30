@@ -134,6 +134,25 @@ def test_leaderboard_keeps_best_per_nickname_and_ranks():
     assert [(e["nick"], e["score"]) for e in board] == [("A", 500), ("B", 300), ("C", 200)]
 
 
+def test_admin_password_verification(monkeypatch, admin_password):
+    from quiz_app import admin
+
+    assert admin.is_configured()
+    assert admin.verify(admin_password)
+    for wrong in ("", " ", "wrong", admin_password + "x", admin_password.upper()):
+        assert not admin.verify(wrong)
+
+
+def test_admin_locked_when_not_configured(monkeypatch):
+    from quiz_app import admin
+
+    monkeypatch.delenv("QUIZ_ADMIN_PASSWORD")
+    monkeypatch.setattr(admin, "configured_password", lambda: None)
+    assert not admin.is_configured()
+    assert not admin.verify("anything")  # 설정이 없으면 어떤 값도 통과하지 못한다
+    assert not admin.verify("")
+
+
 def test_reset_one_mode_keeps_others_and_frees_orphan_nicknames():
     assert ranking.claim_nickname("액션러", "t1") is None
     assert ranking.claim_nickname("양다리", "t2") is None

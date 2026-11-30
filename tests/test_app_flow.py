@@ -110,7 +110,7 @@ def test_ranking_preview_opens_in_place_on_cover_and_lobby():
     assert any("미리보기왕" in str(df.value) for df in at.dataframe)
 
 
-def test_ranking_reset_dialog_clears_mode_and_frees_nickname():
+def _ranking_page_with_one_record() -> AppTest:
     entry: ScoreEntry = {
         "nick": "선점자", "mode": "액션 모드", "score": 999, "correct": 20, "total": 20,
         "max_streak": 20, "cleared": True, "untimed": False, "ts": 1.0,
@@ -122,10 +122,111 @@ def test_ranking_reset_dialog_clears_mode_and_frees_nickname():
     at.segmented_control(key="ranking_mode").set_value("액션 모드").run()
     assert any("선점자" in str(df.value) for df in at.dataframe)
     click(at, "랭킹 초기화")  # 확인 팝업
-    click(at, "초기화하기")  # 기본 범위: 보고 있는 모드
+    return at
+
+
+def test_ranking_reset_with_correct_password_clears_and_frees_nickname(admin_password):
+    at = _ranking_page_with_one_record()
+    at.session_state["reset_password"] = admin_password  # 팝업의 비밀번호 칸에 입력한 상태
+    click(at, "초기화하기")
     assert ranking.leaderboard("액션 모드") == []
     assert ranking.check_nickname("선점자", "my-session") is None  # 중복 막힘 해제
     assert any("아직 기록이 없습니다" in i.value for i in at.info)
+
+
+def test_ranking_reset_with_wrong_password_deletes_nothing():
+    at = _ranking_page_with_one_record()
+    # 주의: AppTest는 팝업(프래그먼트)이 열린 채 남는 동작을 재현하지 못하고 전체를 다시 실행한다.
+    # 팝업이 유지되는지는 실서버 확인으로, 비밀번호 판정 로직은 아래 콜백 단위 테스트로 검증한다.
+    at.session_state["reset_password"] = "틀린비밀번호"
+    click(at, "초기화하기")
+    assert [r["nick"] for r in ranking.leaderboard("액션 모드")] == ["선점자"]
+
+
+class _FakeState(dict):
+    """st.session_state 대용. 딕셔너리처럼도, 속성처럼도 접근된다."""
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    def __setattr__(self, name, value):
+        self[name] = value
+
+    def pop(self, name, *default):
+        return super().pop(name, *default)
+
+
+@pytest.fixture
+def fake_state(monkeypatch):
+    import streamlit as st
+
+    state = _FakeState()
+    monkeypatch.setattr(st, "session_state", state)
+    return state
+
+
+def _seed_ranking() -> None:
+    entry: ScoreEntry = {
+        "nick": "선점자", "mode": "액션 모드", "score": 5, "correct": 1, "total": 20,
+        "max_streak": 1, "cleared": False, "untimed": False, "ts": 1.0,
+    }  # fmt: skip
+    ranking.claim_nickname("선점자", "t")
+    ranking.record_score(entry)
+
+
+def test_reset_callback_denies_wrong_password_and_counts_failures(fake_state):
+    from quiz_app import admin, game
+
+    _seed_ranking()
+    for attempt in range(1, admin.MAX_ATTEMPTS):
+        fake_state.reset_password = "틀림"
+        game.reset_ranking("액션 모드")
+        assert fake_state.reset_result == "denied" and fake_state.reset_fails == attempt
+        assert fake_state.reset_password == ""  # 입력값은 판정 즉시 지워진다
+    assert [r["nick"] for r in ranking.leaderboard("액션 모드")] == ["선점자"]
+
+
+def test_reset_callback_locks_after_max_attempts_even_with_correct_password(fake_state, admin_password):
+    from quiz_app import admin, game
+
+    _seed_ranking()
+    for _ in range(admin.MAX_ATTEMPTS):
+        fake_state.reset_password = "틀림"
+        game.reset_ranking("액션 모드")
+    assert fake_state.reset_result == "locked"
+    fake_state.reset_password = admin_password
+    game.reset_ranking("액션 모드")
+    assert fake_state.reset_result == "locked"
+    assert [r["nick"] for r in ranking.leaderboard("액션 모드")] == ["선점자"]
+
+
+def test_reset_callback_success_resets_failure_counter_and_scope(fake_state, admin_password):
+    from quiz_app import game
+
+    _seed_ranking()
+    fake_state.reset_fails = 3
+    fake_state.reset_password = admin_password
+    fake_state.reset_scope = game.RESET_ALL
+    game.reset_ranking("액션 모드")
+    assert fake_state.reset_result == "ok" and fake_state.reset_fails == 0
+    assert "전체 랭킹" in fake_state.flash[0]
+    assert ranking.leaderboard("액션 모드") == []
+
+
+def test_reset_callback_refuses_when_password_not_configured(fake_state, monkeypatch):
+    from quiz_app import admin, game
+
+    monkeypatch.delenv("QUIZ_ADMIN_PASSWORD")
+    monkeypatch.setattr(admin, "configured_password", lambda: None)
+    _seed_ranking()
+    for typed in ("", "아무거나", "None"):
+        fake_state.reset_password = typed
+        game.reset_ranking("액션 모드")
+        assert fake_state.reset_result == "unconfigured"
+    assert [r["nick"] for r in ranking.leaderboard("액션 모드")] == ["선점자"]
 
 
 def test_bad_or_duplicate_nickname_blocks_start():

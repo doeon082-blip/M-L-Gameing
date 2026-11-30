@@ -13,7 +13,7 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
-from quiz_app import game, ranking
+from quiz_app import admin, game, ranking
 from quiz_app.config import (
     BONUS_COUNT,
     BOSS_EVERY,
@@ -144,6 +144,12 @@ def game_over_dialog() -> None:
 
 @st.dialog("랭킹 초기화", icon="🧹")
 def reset_ranking_dialog(mode_name: str) -> None:
+    ss = st.session_state
+    # on_click 콜백은 이 함수 본문보다 먼저 실행된다. 성공했다면 앱 전체를 다시 그려 팝업을 닫는다.
+    if ss.get("reset_result") == "ok":
+        ss.pop("reset_result")
+        st.rerun()
+
     st.segmented_control(
         "초기화 범위",
         [mode_name, game.RESET_ALL],
@@ -159,18 +165,42 @@ def reset_ranking_dialog(mode_name: str) -> None:
             icon=":material/warning:",
         )
     st.caption("지운 기록은 되돌릴 수 없어요.")
+
+    if not admin.is_configured():
+        st.error(
+            "관리자 비밀번호가 설정되지 않아 초기화할 수 없습니다. "
+            "Secrets에 admin_password를 추가하거나 환경 변수 QUIZ_ADMIN_PASSWORD를 설정하세요.",
+            icon=":material/lock:",
+        )
+    locked = ss.get("reset_fails", 0) >= admin.MAX_ATTEMPTS
+    st.text_input(
+        "관리자 비밀번호",
+        type="password",
+        key="reset_password",
+        icon=":material/key:",
+        disabled=locked or not admin.is_configured(),
+    )
+    result = ss.get("reset_result")
+    if result == "denied":
+        left = admin.MAX_ATTEMPTS - ss.get("reset_fails", 0)
+        st.error(f"비밀번호가 맞지 않습니다. (남은 시도 {left}번)", icon=":material/block:")
+    elif result == "locked" or locked:
+        st.error(
+            "시도 횟수를 넘어 잠겼습니다. 페이지를 새로고침한 뒤 다시 시도하세요.", icon=":material/lock:"
+        )
+
     cancel, confirm = st.columns(2)
     if cancel.button("취소", width="stretch"):
         st.rerun()
-    if confirm.button(
+    confirm.button(
         "초기화하기",
         type="primary",
         icon=":material/delete_forever:",
         on_click=game.reset_ranking,
         args=(mode_name,),
+        disabled=locked or not admin.is_configured(),
         width="stretch",
-    ):
-        st.rerun()
+    )
 
 
 def render_leaderboard(mode_name: str, highlight: str = "") -> None:
@@ -695,6 +725,7 @@ def render_ranking_page() -> None:
     )
     mode_name = choice or MODE_ACTION
     if reset_clicked:
+        ss.pop("reset_result", None)  # 이전에 열었을 때의 결과가 남아 있지 않게 한다
         reset_ranking_dialog(mode_name)
     render_leaderboard(mode_name, highlight=ss.player_nick)
     with st.container(horizontal=True):

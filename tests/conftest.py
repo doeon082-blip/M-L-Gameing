@@ -16,6 +16,16 @@ def isolated_ranking(tmp_path, monkeypatch):
     st.cache_data.clear()
 
 
+ADMIN_PASSWORD = "test-admin-pw"
+
+
+@pytest.fixture(autouse=True)
+def admin_password(monkeypatch):
+    """테스트에서는 환경 변수로 관리자 비밀번호를 지정한다. (실제 secrets.toml 값과 무관하게 동작)"""
+    monkeypatch.setenv("QUIZ_ADMIN_PASSWORD", ADMIN_PASSWORD)
+    return ADMIN_PASSWORD
+
+
 @pytest.fixture
 def no_drops(monkeypatch):
     """아이템 랜덤 드랍을 끈다. (확정 드랍은 그대로)"""
