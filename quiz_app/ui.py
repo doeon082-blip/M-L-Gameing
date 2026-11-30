@@ -217,6 +217,19 @@ def render_leaderboard(mode_name: str, highlight: str = "") -> None:
     )
 
 
+def render_ranking_preview(key: str) -> None:
+    """페이지를 옮기지 않고 그 자리에서 눌러서 모드별 랭킹표를 펼쳐 본다. (표지·로비 공용)"""
+    ss = st.session_state
+    with st.expander(
+        "🏆 랭킹표 보기", icon=":material/emoji_events:", on_change="rerun", key=f"ranking_peek_{key}"
+    ) as peek:
+        if peek.open:  # 접혀 있을 때는 랭킹표를 만들지 않는다
+            tabs = st.tabs([f"{m.icon} {m.name}" for m in MODES.values()])
+            for tab, mode in zip(tabs, MODES.values(), strict=True):
+                with tab:
+                    render_leaderboard(mode.name, highlight=ss.player_nick)
+
+
 # --- 표지 ---------------------------------------------------------------------
 def render_cover() -> None:
     with st.container(border=True, horizontal_alignment="center"):
@@ -242,6 +255,8 @@ def render_cover() -> None:
             st.button("명예의 전당", icon=":material/emoji_events:", on_click=game.go, args=("ranking",))
             if st.button("게임 방법", icon=":material/menu_book:"):
                 rules_dialog()
+
+    render_ranking_preview("cover")
 
     champions = []
     for mode in MODES.values():
@@ -331,6 +346,8 @@ def render_lobby() -> None:
             + f" · 최고 난도 정답마다 +{picked.hard_bonus:,}점"
         )
         render_glossary(picked.name)
+
+    render_ranking_preview("lobby")
 
     st.button(
         "게임 시작",

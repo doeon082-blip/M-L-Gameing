@@ -86,6 +86,30 @@ def test_cover_lobby_and_ranking_pages_render():
     assert start_button.disabled  # 닉네임 없으면 시작 불가
 
 
+def test_ranking_preview_opens_in_place_on_cover_and_lobby():
+    entry: ScoreEntry = {
+        "nick": "미리보기왕", "mode": "일반 모드", "score": 777, "correct": 20, "total": 20,
+        "max_streak": 20, "cleared": True, "untimed": False, "ts": 1.0,
+    }  # fmt: skip
+    ranking.record_score(entry)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception, at.exception
+    assert not at.dataframe  # 접혀 있을 때는 랭킹표를 그리지 않는다
+    at.session_state["ranking_peek_cover"] = True  # 사용자가 expander를 펼친 상태
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state.phase == "cover"  # 페이지를 옮기지 않고 그 자리에서 펼쳐진다
+    assert any("미리보기왕" in str(df.value) for df in at.dataframe)
+    assert len(at.tabs) == len(MODES)
+    click(at, "눌러서 시작하기")
+    assert at.session_state.phase == "lobby"
+    assert not at.dataframe  # 로비의 expander는 아직 접혀 있다
+    at.session_state["ranking_peek_lobby"] = True
+    at.run()
+    assert not at.exception, at.exception
+    assert any("미리보기왕" in str(df.value) for df in at.dataframe)
+
+
 def test_ranking_reset_dialog_clears_mode_and_frees_nickname():
     entry: ScoreEntry = {
         "nick": "선점자", "mode": "액션 모드", "score": 999, "correct": 20, "total": 20,
